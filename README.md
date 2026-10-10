@@ -8,9 +8,9 @@ A data engineering and data science pipeline that ingests air quality and weathe
 
 ## Why This Exists
 
-I grew up breathing Delhi air. AQI 400+ in winter isn't a statistic to me — it's personal. I built three AI-heavy projects but realized I'd never built the data infrastructure that feeds AI systems.
+I spent a couple of years working in Gurugram, so Delhi NCR air quality is a problem I know from the ground. I wanted to build the data infrastructure that sits underneath AI systems, not just models on top of ready-made data.
 
-Vayu is that missing piece: a complete data pipeline — ingestion from 3 real APIs, transformation with dbt, statistical analysis including Granger causality testing, demand forecasting, and an LLM that turns raw sensor data into actionable health advisories. It's data engineering meets data science meets AI — on a problem I actually care about.
+Vayu is a complete data pipeline: ingestion from two live APIs and a simulated CPCB-style station feed, transformation with dbt, statistical analysis including Granger causality testing, AQI forecasting, and an LLM that turns raw sensor data into health advisories. It is data engineering, data science and AI on one problem.
 
 ---
 
