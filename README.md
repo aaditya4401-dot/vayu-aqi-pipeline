@@ -23,8 +23,8 @@ Vayu is a complete data pipeline: ingestion from live APIs (real CPCB/DPCC/IMD m
 +--------+------------------+------------------+------------------+
          |                  |                  |
   +------v------+   +------v------+   +------v------+
-  |   WEATHER   |   | AIR QUALITY |   |  GROUND     |
-  |  INGESTION  |   |  INGESTION  |   |  STATIONS   |
+  |   WEATHER   |   | AIR QUALITY |   | CROSS-CHECK |
+  |  INGESTION  |   |  INGESTION  |   |    MODEL    |
   | OpenWeather |   |   OpenAQ    |   | OpenWeather |
   | Weather API |   | CPCB/DPCC/  |   | AirPoll API |
   |             |   | IMD stations|   | (secondary) |
