@@ -52,6 +52,6 @@ def render_dashboard() -> None:
 
     st.divider()
     st.caption(
-        "Data: OpenWeatherMap, OpenAQ, Open-Meteo and simulated CPCB-style stations. "
+        "Data: CPCB, DPCC and IMD monitors via OpenAQ, OpenWeather (model, secondary) and Open-Meteo weather. "
         "Built with Prefect, dbt, Prophet, GPT-4o-mini and Streamlit. Information only, not medical advice."
     )

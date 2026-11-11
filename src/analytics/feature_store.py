@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from src.storage.sources import PRIMARY_AQI_SOURCE
 from src.storage.db import get_session
 from src.storage.models import (
     AQIReadingRow,
@@ -79,7 +80,8 @@ def load_all_data() -> pd.DataFrame:
                 AQIReadingRow.pm10,
                 AQIReadingRow.no2,
                 AQIReadingRow.o3,
-            ).order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
+            ).where(AQIReadingRow.source == PRIMARY_AQI_SOURCE)
+            .order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
         ).all()
         aqi = pd.DataFrame(a_rows, columns=[
             "location_id", "timestamp", "aqi", "pm25", "pm10", "no2", "o3",

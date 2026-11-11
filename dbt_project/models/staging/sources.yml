@@ -10,7 +10,7 @@ sources:
       - name: aqi_readings
         description: "Raw air quality readings from OpenWeatherMap Air Pollution API"
       - name: station_measurements
-        description: "Ground station measurements (simulated CPCB + OpenAQ)"
+        description: "Ground station measurements (real CPCB/DPCC/IMD via OpenAQ; simulated rows are legacy)"
       - name: dim_stations
         description: "Dimension table for 7 Delhi NCR monitoring locations"
       - name: dim_pollutants

@@ -2,7 +2,7 @@
 
 > *Sanskrit for wind/air. Because the air you breathe shouldn't be a mystery.*
 
-A data engineering and data science pipeline that ingests air quality and weather data (plus simulated CPCB-style ground stations) for Delhi NCR, detects pollution anomalies, forecasts next-day AQI using Prophet, uncovers causal relationships between weather and pollution via Granger causality testing, and generates AI-powered health advisories — all orchestrated by Prefect and visualized in a Streamlit dashboard.
+A data engineering and data science pipeline that ingests real government-monitor air quality (CPCB, DPCC and IMD stations via OpenAQ) and weather data for Delhi NCR, detects pollution anomalies, forecasts next-day AQI using Prophet, uncovers causal relationships between weather and pollution via Granger causality testing, and generates AI-powered health advisories — all orchestrated by Prefect and visualized in a Streamlit dashboard.
 
 ---
 
@@ -10,7 +10,7 @@ A data engineering and data science pipeline that ingests air quality and weathe
 
 I spent a couple of years working in Gurugram, so Delhi NCR air quality is a problem I know from the ground. I wanted to build the data infrastructure that sits underneath AI systems, not just models on top of ready-made data.
 
-Vayu is a complete data pipeline: ingestion from two live APIs and a simulated CPCB-style station feed, transformation with dbt, statistical analysis including Granger causality testing, AQI forecasting, and an LLM that turns raw sensor data into health advisories. It is data engineering, data science and AI on one problem.
+Vayu is a complete data pipeline: ingestion from live APIs (real CPCB/DPCC/IMD monitors via OpenAQ, OpenWeather as a cross-check, Open-Meteo weather), transformation with dbt, statistical analysis including Granger causality testing, AQI forecasting, and an LLM that turns raw sensor data into health advisories. It is data engineering, data science and AI on one problem.
 
 ---
 
@@ -25,8 +25,9 @@ Vayu is a complete data pipeline: ingestion from two live APIs and a simulated C
   +------v------+   +------v------+   +------v------+
   |   WEATHER   |   | AIR QUALITY |   |  GROUND     |
   |  INGESTION  |   |  INGESTION  |   |  STATIONS   |
-  | OpenWeather |   | OpenWeather |   |  Simulated  |
-  | Weather API |   | AirPoll API |   |  CPCB       |
+  | OpenWeather |   |   OpenAQ    |   | OpenWeather |
+  | Weather API |   | CPCB/DPCC/  |   | AirPoll API |
+  |             |   | IMD stations|   | (secondary) |
   +------+------+   +------+------+   +------+------+
          |                  |                  |
          v                  v                  v
@@ -92,8 +93,8 @@ Vayu is a complete data pipeline: ingestion from two live APIs and a simulated C
 | **Data Warehouse** | PostgreSQL | Industry standard, proper star schema with SQLite fallback |
 | **Transformations** | dbt-core | 10 models across staging/intermediate/marts, 54 data tests |
 | **Weather Data** | OpenWeatherMap API | Free, real-time temp/humidity/wind for 7 Delhi NCR locations |
-| **Air Quality Data** | OpenWeatherMap Air Pollution API | PM2.5, PM10, NO2, SO2, O3, CO, NH3 + historical backfill |
-| **Ground Stations** | Simulated CPCB + OpenAQ | Realistic Delhi sensor patterns with seasonal dynamics |
+| **Air Quality Data (primary)** | OpenAQ v3: CPCB, DPCC and IMD monitors | Hourly PM2.5, PM10, NO2, SO2, O3, CO from the government monitor nearest each of the 7 locations |
+| **Air Quality Model (secondary)** | OpenWeatherMap Air Pollution API | Gridded model output, kept only for cross-checking. It reads about 2x lower than the monitors |
 | **Anomaly Detection** | scipy + statsmodels | Z-score, IQR, STL seasonal decomposition |
 | **Causality Testing** | statsmodels | Granger causality with ADF stationarity tests |
 | **Feature Engineering** | pandas | 45 features: lags, rolling stats, weather interactions, Delhi flags |
@@ -145,7 +146,7 @@ Vayu is a complete data pipeline: ingestion from two live APIs and a simulated C
 - PostgreSQL 16+ (or SQLite fallback — auto-detected)
 - OpenWeatherMap API key ([free signup](https://openweathermap.org/api))
 - OpenAI API key ([get one](https://platform.openai.com/api-keys))
-- OpenAQ API key (optional, [free](https://explore.openaq.org)); without it the pipeline uses the simulator only
+- OpenAQ API key (required for real station data, [free](https://explore.openaq.org)); set `OPENAQ_API_KEY` in `.env`
 - macOS without Homebrew: [Postgres.app](https://postgresapp.com) works well; allow your terminal under App Permissions
 
 ### Setup
@@ -173,7 +174,7 @@ createdb vayu                   # or via psql: CREATE DATABASE vayu;
 # Initialize schema and seed dimensions
 python -m src.storage.init_db
 
-# Load 30 days of history (AQI, simulated stations, Open-Meteo weather)
+# Load 30 days of history (real monitor AQI, OpenWeather AQI, Open-Meteo weather; about 3 min because OpenAQ allows 60 requests per minute)
 # Needed for forecasting, anomaly detection and causality to produce results
 python -m src.orchestration.backfill --days 30
 
@@ -205,7 +206,8 @@ vayu-project/
 |   |-- ingestion/              # Layer 1: Data Ingestion
 |   |   |-- weather_ingest.py   # OpenWeatherMap Weather API
 |   |   |-- aqi_ingest.py       # OpenWeatherMap Air Pollution API
-|   |   |-- station_ingest.py   # Simulated CPCB + OpenAQ
+|   |   |-- openaq_ingest.py    # Real CPCB/DPCC/IMD monitors via OpenAQ (primary)
+|   |   |-- station_ingest.py   # Simulated stations (demo only, off by default)
 |   |   +-- validators.py       # Pydantic v2 schemas
 |   |
 |   |-- storage/                # Layer 2: Database
@@ -250,34 +252,21 @@ vayu-project/
 
 ## Sample AI Advisory Output
 
-*Illustrative output from an earlier run; real advisories vary with current data.*
+*Excerpt of a real advisory generated on 2026-11-11 from live monitor data. Real advisories vary with current data.*
 
 ```
-DELHI AIR QUALITY ADVISORY - March 31, 2026
+DELHI AIR QUALITY ADVISORY - November 11, 2026
 
-CURRENT STATUS: Delhi NCR average AQI at 14 (Good). All zones within
-safe limits. Primary pollutant: O3 (ground-level ozone, photochemical).
+CURRENT STATUS: Delhi NCR average AQI at 190 (Moderate). The worst
+affected zone is Noida Sector 62 at AQI 306 (Very Poor), PM2.5 128.0
+ug/m3, against a WHO guideline of 35 ug/m3.
 
-FORECAST: Granger causality analysis indicates temperature influences
-AQI with an 11-hour lag (F=7.83, p<0.001). Rising afternoon temperatures
-may elevate ozone levels by evening.
+ANOMALY ALERT: Anand Vihar PM2.5 reached 215.0 ug/m3 (z-score 2.09).
+IGI Airport T3 PM2.5 peaked at 184.0 ug/m3 (z-score 2.95).
 
-ANOMALY ALERT: RK Puram station PM2.5 at 291.1 ug/m3 (z-score: 3.18,
-detected via Z-score method). Anand Vihar PM2.5 at 335.0 ug/m3
-(z-score: 2.46). Both flagged from ground station simulated data.
-
-CONTRIBUTING FACTORS: NW winds detected across multiple stations
-(Punjab smoke vector). Wind stagnation index elevated at IGI Airport.
-Stubble burning season inactive. No temperature inversion conditions.
-
-HEALTH ADVISORY:
-- Sensitive groups: Limit outdoor activities during peak hours
-- General population: Normal activities safe
-- Schools: Outdoor activities permitted
-- Best time for outdoor activity: Early morning (before 9 AM IST)
-
-DATA QUALITY: All sources Grade A completeness (100%). Weather data
-fresh within 3 minutes. AQI data within 26 minutes.
+CONTRIBUTING FACTORS: Stagnant air (wind near 0 m/s) and high humidity
+across most zones, during the stubble burning season. Little north-west
+wind at the time, so local sources are the likelier contributors.
 ```
 
 ![AI Advisory](docs/screenshots/ai_advisory.png)
@@ -310,24 +299,30 @@ This isn't a standard ETL project. Three things set it apart:
 
 ## Results and Limitations
 
-Measured on 30 days of hourly data (Sep 10 to Oct 10, 2026) across the 7 locations. Reproduce with `python -m src.orchestration.backfill`, then `python -m src.orchestration.flows --causality` (Granger) and `python -m src.analytics.backtest` (forecast accuracy).
+Measured on 45 days of hourly data from real government monitors (Sep 27 to Nov 11, 2026), covering stubble season and Diwali, across the 7 locations. Reproduce with `python -m src.orchestration.backfill --days 45`, then `python -m src.orchestration.flows --causality` (Granger) and `python -m src.analytics.backtest` (forecast accuracy).
 
 | Measure | Result |
 |---------|--------|
+| Real monitor PM2.5, mean over the window | 111 ug/m3 (OpenWeather model: 48) |
+| Mean PM2.5 before Oct 15 vs after | 62 vs 148 ug/m3 |
+| Correlation, monitor vs OpenWeather model PM2.5 (hourly, same station) | 0.37 |
 | Granger tests run | 1,344 |
-| Significant at p < 0.05 | 595 |
-| Significant after Bonferroni correction | 199 |
-| Wind speed to AQI | Weak: 11 of 192 tests significant |
+| Significant at p < 0.05 | 793 |
+| Significant after Bonferroni correction | 425 |
+| Wind speed to AQI | 63 of 192 tests at p < 0.05, only 3 after Bonferroni |
 | Temperature and humidity to pollution | Significant almost everywhere, likely driven by the shared daily cycle |
-| Prophet 24h category accuracy (rolling backtest, 1,708 hourly forecasts) | 69.4% |
-| Baseline: predict the last observed value | 75.9% |
-| Baseline: same hour yesterday | 70.8% |
+| Prophet 24h forecast, mean absolute error (rolling backtest, 1,352 hourly forecasts) | 84.0 AQI points |
+| Baseline: predict the last observed value | 65.0 |
+| Baseline: same hour yesterday | 53.4 |
+| Prophet 24h category accuracy | 36.7% (last value 57.0%, same hour yesterday 63.4%) |
 
 What this means:
-- **Prophet does not beat naive baselines in this window.** Most days are Good or Satisfactory, so a flat guess scores well. The model should be re-evaluated over the stubble and winter seasons, when AQI varies far more.
-- **Many significant lags overstate the evidence.** Neighbouring lags are correlated, and the raw p < 0.05 count is not corrected for multiple testing (the Bonferroni figure above uses a stricter threshold). Granger tests show predictive value, not physical causation.
-- **Stubble season findings are untested.** Oct 15 to Nov 30 had not started when these numbers were measured.
-- **Ground-station data is simulated.** AQI comes from OpenWeatherMap and weather history from Open-Meteo; the CPCB-style stations come from a simulator.
+- **Prophet loses to both naive baselines on real data.** Its error is 30 to 60% higher than predicting yesterday's value, and it picks the right AQI category far less often. The earlier "Prophet matches baselines" reading came from OpenWeather model data that barely moved. Treat the forecast as unproven until it is improved or replaced.
+- **The OpenWeather model badly understates Delhi's pollution.** It reads about half of the monitor values on average and tracks them weakly (r = 0.37). That is why the monitors are now the primary source and OpenWeather is shown only for comparison.
+- **Many significant lags overstate the evidence.** Neighbouring lags are correlated, and the raw p < 0.05 count is not corrected for multiple testing. Granger tests show predictive value, not physical causation. The "wind decline raises AQI about 4 hours later" statement in advisories rests on a handful of tests that survive correction, so it is weak.
+- **Stubble season.** PM2.5 more than doubled after Oct 15 (62 to 148 ug/m3). Hours with north-west wind averaged 157 ug/m3 against 130 otherwise, but wind direction is correlated with the season itself and with Diwali (Nov 8), and the day-level correlation is only 0.27 over 25 days. That is consistent with Punjab smoke, not proof of it.
+- **AQI is computed from hourly PM2.5 only.** Official CPCB AQI uses 24-hour averages and the worst of several pollutants, so values here can differ from published ones. Gases that a monitor does not report are stored as 0.
+- **Monitor data is unvalidated.** Some hours are missing (ITO has about 40% fewer than the other stations) and OpenAQ readings are not CPCB-validated.
 
 ---
 
@@ -336,7 +331,7 @@ What this means:
 - **Real-time streaming**: Replace batch ingestion with Kafka for live CPCB station feeds
 - **Containerization**: Docker Compose for PostgreSQL + Prefect + Streamlit
 - **Alerting**: WhatsApp/Telegram alerts when AQI breaches severity thresholds
-- **Real CPCB API**: Integrate with actual Central Pollution Control Board data feeds
+- **Official CPCB feed**: Add the CPCB validated 24-hour averages for official AQI
 - **Cloud deployment**: Prefect Cloud + BigQuery/Snowflake for scale
 - **Model registry**: MLflow for Prophet model versioning and A/B testing
 - **Mobile-first dashboard**: React Native app for on-the-go AQI monitoring

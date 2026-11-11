@@ -3,7 +3,8 @@
 Modules:
 - weather_ingest: OpenWeatherMap Weather API (current + historical)
 - aqi_ingest: OpenWeatherMap Air Pollution API (current + historical + forecast)
-- station_ingest: OpenAQ real data + simulated CPCB ground sensors
+- openaq_ingest: real CPCB/DPCC/IMD monitor data via OpenAQ (primary AQI source)
+- station_ingest: simulated CPCB-style sensors (demo only, off by default)
 - validators: Pydantic v2 schemas for all data sources
 """
 

@@ -25,6 +25,7 @@ from src.storage.models import (
     StationMeasurementRow,
     WeatherReadingRow,
 )
+from src.storage.sources import PRIMARY_AQI_SOURCE, SECONDARY_AQI_SOURCE
 from src.ui.helpers import utc_now
 
 TTL = 60          # seconds, live readings
@@ -61,7 +62,10 @@ def load_latest_aqi() -> pd.DataFrame:
             AQIReadingRow.so2, AQIReadingRow.o3, AQIReadingRow.co,
         )
         .join(DimStation, DimStation.location_id == AQIReadingRow.location_id)
-        .where(AQIReadingRow.timestamp <= now, AQIReadingRow.timestamp >= now - timedelta(days=3))
+        .where(
+            AQIReadingRow.source == PRIMARY_AQI_SOURCE,
+            AQIReadingRow.timestamp <= now, AQIReadingRow.timestamp >= now - timedelta(days=3),
+        )
     )
     return _latest_per_location(_read(stmt))
 
@@ -76,28 +80,35 @@ def load_aqi_history(days: int) -> pd.DataFrame:
             DimStation.zone, AQIReadingRow.aqi, AQIReadingRow.pm25,
         )
         .join(DimStation, DimStation.location_id == AQIReadingRow.location_id)
-        .where(AQIReadingRow.timestamp <= now, AQIReadingRow.timestamp >= now - timedelta(days=days))
+        .where(
+            AQIReadingRow.source == PRIMARY_AQI_SOURCE,
+            AQIReadingRow.timestamp <= now, AQIReadingRow.timestamp >= now - timedelta(days=days),
+        )
         .order_by(AQIReadingRow.timestamp)
     )
     return _read(stmt)
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)
-def load_latest_station_measurements() -> pd.DataFrame:
-    """Latest ground-station (simulated CPCB) reading per station."""
+def load_source_comparison() -> pd.DataFrame:
+    """Mean PM2.5 over the last 24 h per station: real CPCB monitor vs OpenWeather model."""
     now = utc_now()
     stmt = (
-        select(
-            StationMeasurementRow.location_id, DimStation.name, StationMeasurementRow.timestamp,
-            StationMeasurementRow.pm25, StationMeasurementRow.pm10, StationMeasurementRow.source,
-        )
-        .join(DimStation, DimStation.location_id == StationMeasurementRow.location_id)
+        select(AQIReadingRow.location_id, DimStation.name, AQIReadingRow.timestamp, AQIReadingRow.pm25, AQIReadingRow.source)
+        .join(DimStation, DimStation.location_id == AQIReadingRow.location_id)
         .where(
-            StationMeasurementRow.timestamp <= now,
-            StationMeasurementRow.timestamp >= now - timedelta(days=3),
+            AQIReadingRow.source.in_([PRIMARY_AQI_SOURCE, SECONDARY_AQI_SOURCE]),
+            AQIReadingRow.timestamp <= now, AQIReadingRow.timestamp >= now - timedelta(hours=24),
         )
     )
-    return _latest_per_location(_read(stmt))
+    df = _read(stmt)
+    if df.empty:
+        return df
+    out = df.pivot_table(index=["location_id", "name"], columns="source", values="pm25", aggfunc="mean").reset_index()
+    for col in (PRIMARY_AQI_SOURCE, SECONDARY_AQI_SOURCE):
+        if col not in out:
+            out[col] = np.nan
+    return out.rename(columns={PRIMARY_AQI_SOURCE: "station_pm25", SECONDARY_AQI_SOURCE: "model_pm25"})
 
 
 @st.cache_data(ttl=TTL, show_spinner=False)

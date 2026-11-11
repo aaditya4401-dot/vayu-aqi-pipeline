@@ -2,7 +2,8 @@
 
 Usage: python -m src.orchestration.backfill [--days 30]
 
-Loads hourly AQI (OpenWeather), simulated station history, and hourly weather
+Loads real station history (OpenAQ: CPCB/DPCC/IMD), OpenWeather AQI as a secondary
+source, and hourly weather
 (Open-Meteo, free and keyless). All writes are idempotent upserts.
 """
 
@@ -11,7 +12,7 @@ import asyncio
 import logging
 
 from src.ingestion.aqi_ingest import backfill_aqi
-from src.ingestion.station_ingest import simulate_backfill
+from src.ingestion.openaq_ingest import fetch_openaq_history
 from src.ingestion.weather_ingest import backfill_weather_openmeteo
 from src.storage.init_db import (
     initialize,
@@ -33,10 +34,12 @@ async def run_backfill(days: int = 30) -> dict[str, int]:
         Rows upserted per source.
     """
     initialize()
-    aqi = upsert_aqi_readings(await backfill_aqi(days=days))
-    stations = upsert_station_measurements(simulate_backfill(days=days))
+    secondary = upsert_aqi_readings(await backfill_aqi(days=days))
+    real_aqi, real_stations = await fetch_openaq_history(days=days)
+    aqi = upsert_aqi_readings(real_aqi)
+    stations = upsert_station_measurements(real_stations)
     weather = upsert_weather_readings(await backfill_weather_openmeteo(days=days))
-    return {"aqi": aqi, "stations": stations, "weather": weather}
+    return {"aqi_real": aqi, "aqi_openweather": secondary, "stations": stations, "weather": weather}
 
 
 def main() -> None:

@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import select
 
+from src.storage.sources import PRIMARY_AQI_SOURCE
 from src.ingestion.validators import DELHI_LOCATIONS, classify_aqi
 from src.storage.db import get_session
 from src.storage.models import (
@@ -41,7 +42,8 @@ def _load_aqi_series() -> pd.DataFrame:
                 AQIReadingRow.location_id,
                 AQIReadingRow.timestamp,
                 AQIReadingRow.aqi,
-            ).order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
+            ).where(AQIReadingRow.source == PRIMARY_AQI_SOURCE)
+            .order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
         ).all()
         return pd.DataFrame(rows, columns=["location_id", "timestamp", "aqi"])
     finally:

@@ -102,7 +102,7 @@ def render_data_quality() -> None:
             html.escape(format_ist(r["scored_at"])),
         ])
     _table(["Source", "Grade", "Completeness", "Freshness", "Consistency", "Scored"], rows)
-    st.caption("Consistency compares OpenWeatherMap PM2.5 against ground-station PM2.5 for the same hour.")
+    st.caption("Consistency compares OpenWeather model PM2.5 against government-monitor PM2.5 for the same hour. A low score means the model is far from the monitors.")
 
 
 def render_pipeline() -> None:

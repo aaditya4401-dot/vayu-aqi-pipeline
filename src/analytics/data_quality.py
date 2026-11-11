@@ -3,7 +3,7 @@
 Three dimensions:
 1. Completeness: % non-null values per source per pollutant
 2. Freshness: time since last reading per station (staleness detection)
-3. Consistency: cross-source validation (OpenWeatherMap vs ground station agreement)
+3. Consistency: cross-source validation (OpenWeather model vs real CPCB stations)
 
 Overall grade per source: A (>95%), B (85-95%), C (70-85%), D (50-70%), F (<50%).
 """
@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
 
+from src.storage.sources import PRIMARY_AQI_SOURCE, SECONDARY_AQI_SOURCE
 from src.ingestion.validators import DELHI_LOCATIONS
 from src.storage.db import get_session
 from src.storage.models import (
@@ -80,21 +81,22 @@ def score_completeness() -> dict[str, dict]:
             }
 
         # AQI completeness
-        a_total = session.query(func.count(AQIReadingRow.id)).scalar() or 0
+        a_total = session.query(func.count(AQIReadingRow.id)).filter(
+            AQIReadingRow.source == PRIMARY_AQI_SOURCE).scalar() or 0
         if a_total > 0:
             a_nulls = {
                 "pm25": session.query(func.count()).filter(
-                    AQIReadingRow.pm25.is_(None)).scalar() or 0,
+                    AQIReadingRow.source == PRIMARY_AQI_SOURCE, AQIReadingRow.pm25.is_(None)).scalar() or 0,
                 "pm10": session.query(func.count()).filter(
-                    AQIReadingRow.pm10.is_(None)).scalar() or 0,
+                    AQIReadingRow.source == PRIMARY_AQI_SOURCE, AQIReadingRow.pm10.is_(None)).scalar() or 0,
                 "no2": session.query(func.count()).filter(
-                    AQIReadingRow.no2.is_(None)).scalar() or 0,
+                    AQIReadingRow.source == PRIMARY_AQI_SOURCE, AQIReadingRow.no2.is_(None)).scalar() or 0,
                 "nh3": session.query(func.count()).filter(
-                    AQIReadingRow.nh3.is_(None)).scalar() or 0,
+                    AQIReadingRow.source == PRIMARY_AQI_SOURCE, AQIReadingRow.nh3.is_(None)).scalar() or 0,
             }
             completeness_pcts = {k: (1 - v / a_total) * 100 for k, v in a_nulls.items()}
             avg_score = np.mean(list(completeness_pcts.values()))
-            results["openweathermap_aqi"] = {
+            results[f"{PRIMARY_AQI_SOURCE}_aqi"] = {
                 "total_rows": a_total,
                 "field_completeness": completeness_pcts,
                 "avg_completeness": round(avg_score, 1),
@@ -102,17 +104,18 @@ def score_completeness() -> dict[str, dict]:
             }
 
         # Station completeness
-        s_total = session.query(func.count(StationMeasurementRow.id)).scalar() or 0
+        s_total = session.query(func.count(StationMeasurementRow.id)).filter(
+            StationMeasurementRow.source == PRIMARY_AQI_SOURCE).scalar() or 0
         if s_total > 0:
             s_nulls = {
                 "pm25": session.query(func.count()).filter(
-                    StationMeasurementRow.pm25.is_(None)).scalar() or 0,
+                    StationMeasurementRow.source == PRIMARY_AQI_SOURCE, StationMeasurementRow.pm25.is_(None)).scalar() or 0,
                 "pm10": session.query(func.count()).filter(
-                    StationMeasurementRow.pm10.is_(None)).scalar() or 0,
+                    StationMeasurementRow.source == PRIMARY_AQI_SOURCE, StationMeasurementRow.pm10.is_(None)).scalar() or 0,
                 "no2": session.query(func.count()).filter(
-                    StationMeasurementRow.no2.is_(None)).scalar() or 0,
+                    StationMeasurementRow.source == PRIMARY_AQI_SOURCE, StationMeasurementRow.no2.is_(None)).scalar() or 0,
                 "temperature": session.query(func.count()).filter(
-                    StationMeasurementRow.temperature_celsius.is_(None)).scalar() or 0,
+                    StationMeasurementRow.source == PRIMARY_AQI_SOURCE, StationMeasurementRow.temperature_celsius.is_(None)).scalar() or 0,
             }
             completeness_pcts = {k: (1 - v / s_total) * 100 for k, v in s_nulls.items()}
             avg_score = np.mean(list(completeness_pcts.values()))
@@ -170,7 +173,7 @@ def score_freshness() -> dict[str, dict]:
         aqi_latest = {}
         for loc_id in DELHI_LOCATIONS:
             latest = session.query(func.max(AQIReadingRow.timestamp)).filter(
-                AQIReadingRow.location_id == loc_id
+                AQIReadingRow.location_id == loc_id, AQIReadingRow.source == PRIMARY_AQI_SOURCE
             ).scalar()
             if latest:
                 aqi_latest[loc_id] = (now - latest).total_seconds()
@@ -178,7 +181,7 @@ def score_freshness() -> dict[str, dict]:
         if aqi_latest:
             avg_staleness = np.mean(list(aqi_latest.values()))
             freshness_score = max(0, 100 - (avg_staleness / 3600) * 10)
-            results["openweathermap_aqi"] = {
+            results[f"{PRIMARY_AQI_SOURCE}_aqi"] = {
                 "per_station_staleness_sec": {k: round(v) for k, v in aqi_latest.items()},
                 "avg_staleness_seconds": round(avg_staleness),
                 "avg_staleness_minutes": round(avg_staleness / 60, 1),
@@ -189,7 +192,7 @@ def score_freshness() -> dict[str, dict]:
         station_latest = {}
         for loc_id in DELHI_LOCATIONS:
             latest = session.query(func.max(StationMeasurementRow.timestamp)).filter(
-                StationMeasurementRow.location_id == loc_id
+                StationMeasurementRow.location_id == loc_id, StationMeasurementRow.source == PRIMARY_AQI_SOURCE
             ).scalar()
             if latest:
                 station_latest[loc_id] = (now - latest).total_seconds()
@@ -217,31 +220,24 @@ def score_freshness() -> dict[str, dict]:
 def score_consistency() -> dict:
     """Score cross-source consistency.
 
-    Compares OpenWeatherMap AQI vs ground station PM2.5 for same location+time.
-    Lower delta = higher consistency.
+    Compares real CPCB-station PM2.5 (primary) against OpenWeather's gridded model PM2.5
+    (secondary) for the same location and hour. A low score means the model source
+    disagrees with ground truth, which is expected and worth knowing.
 
     Returns:
         Dict with consistency metrics.
     """
     session = get_session()
     try:
-        # Get AQI PM2.5 readings
-        aqi_rows = session.execute(
-            select(
-                AQIReadingRow.location_id,
-                AQIReadingRow.timestamp,
-                AQIReadingRow.pm25,
-            ).order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
-        ).all()
+        def _pm25(source: str) -> list:
+            return session.execute(
+                select(AQIReadingRow.location_id, AQIReadingRow.timestamp, AQIReadingRow.pm25)
+                .where(AQIReadingRow.source == source)
+                .order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
+            ).all()
 
-        # Get station PM2.5 readings
-        station_rows = session.execute(
-            select(
-                StationMeasurementRow.location_id,
-                StationMeasurementRow.timestamp,
-                StationMeasurementRow.pm25,
-            ).order_by(StationMeasurementRow.location_id, StationMeasurementRow.timestamp)
-        ).all()
+        aqi_rows = _pm25(SECONDARY_AQI_SOURCE)
+        station_rows = _pm25(PRIMARY_AQI_SOURCE)
     finally:
         session.close()
 

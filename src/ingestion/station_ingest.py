@@ -1,4 +1,4 @@
-"""Ground-station data ingestion: OpenAQ real data + simulated CPCB sensors.
+"""Simulated CPCB-style station readings (demo only; real data is in openaq_ingest).
 
 The simulator generates realistic Delhi pollution patterns including:
 - Morning rush hour spike (8-10am IST)
@@ -365,160 +365,23 @@ async def _fetch_with_retry(
     return {}
 
 
-async def fetch_openaq_delhi(
-    limit: int = 100,
-) -> list[StationMeasurement]:
-    """Fetch recent measurements from OpenAQ v3 API for Delhi-area stations.
-
-    OpenAQ v3 is the current API. We search for locations near Delhi
-    and fetch their latest measurements.
-
-    Args:
-        limit: Max measurements to fetch per request.
-
-    Returns:
-        List of validated StationMeasurements (may be empty if API is unavailable).
-    """
-    readings: list[StationMeasurement] = []
-
-    # Map OpenAQ parameter names to our schema fields
-    param_map = {
-        "pm25": "pm25",
-        "pm10": "pm10",
-        "no2": "no2",
-        "so2": "so2",
-        "o3": "o3",
-        "co": "co",
-    }
-
-    openaq_key = os.getenv("OPENAQ_API_KEY", "")
-    headers = {"X-API-Key": openaq_key} if openaq_key else {}
-
-    async with httpx.AsyncClient(headers=headers) as client:
-        try:
-            # Step 1: Find Delhi-area locations via v3 API
-            loc_data = await _fetch_with_retry(
-                client,
-                "https://api.openaq.org/v3/locations",
-                params={
-                    "coordinates": "28.6139,77.2090",
-                    "radius": 25000,  # OpenAQ v3 max
-                    "limit": 20,
-                },
-                description="OpenAQ v3 Delhi locations",
-            )
-
-            location_ids = []
-            location_coords: dict[int, tuple[float, float]] = {}
-            for loc in loc_data.get("results", []):
-                loc_id_oaq = loc.get("id")
-                if loc_id_oaq:
-                    location_ids.append(loc_id_oaq)
-                    coords = loc.get("coordinates", {})
-                    location_coords[loc_id_oaq] = (
-                        coords.get("latitude", 0),
-                        coords.get("longitude", 0),
-                    )
-
-            # Step 2: Fetch latest measurements for each location
-            for oaq_loc_id in location_ids[:10]:  # cap at 10 stations
-                try:
-                    meas_data = await _fetch_with_retry(
-                        client,
-                        f"https://api.openaq.org/v3/locations/{oaq_loc_id}/latest",
-                        params={},
-                        description=f"OpenAQ v3 measurements for location {oaq_loc_id}",
-                    )
-
-                    lat, lon = location_coords.get(oaq_loc_id, (28.6, 77.2))
-                    our_location_id = _nearest_delhi_location(lat, lon)
-
-                    for meas in meas_data.get("results", []):
-                        param_name = meas.get("parameter", {}).get("name", "")
-                        if param_name not in param_map:
-                            continue
-
-                        ts_str = meas.get("datetime", {}).get("utc", "")
-                        if not ts_str:
-                            continue
-
-                        try:
-                            ts = datetime.fromisoformat(
-                                ts_str.replace("Z", "+00:00")
-                            ).replace(tzinfo=None)
-                        except (ValueError, AttributeError):
-                            continue
-
-                        value = meas.get("value", 0)
-                        if value is None or value < 0:
-                            continue
-
-                        kwargs = {
-                            "station_id": f"openaq_{oaq_loc_id}",
-                            "location_id": our_location_id,
-                            "timestamp": ts,
-                            "pm25": 0, "pm10": 0,
-                            param_map[param_name]: max(0, float(value)),
-                            "source": "openaq",
-                        }
-                        try:
-                            readings.append(StationMeasurement(**kwargs))
-                        except Exception as e:
-                            logger.debug("Skipping OpenAQ entry: %s", e)
-
-                except Exception as e:
-                    logger.debug("Failed to fetch measurements for OpenAQ location %d: %s", oaq_loc_id, e)
-
-                await asyncio.sleep(0.5)  # rate limit courtesy
-
-        except Exception as e:
-            logger.warning("OpenAQ fetch failed (non-critical, will use simulator): %s", e)
-
-    logger.info("Fetched %d readings from OpenAQ", len(readings))
-    return readings
-
-
-def _nearest_delhi_location(lat: float, lon: float) -> str:
-    """Find the closest Delhi monitoring location to given coordinates."""
-    best_id = "ito"  # default to central Delhi
-    best_dist = float("inf")
-    for loc_id, loc in DELHI_LOCATIONS.items():
-        dist = (lat - loc["lat"]) ** 2 + (lon - loc["lon"]) ** 2
-        if dist < best_dist:
-            best_dist = dist
-            best_id = loc_id
-    return best_id
-
-
 # ---------------------------------------------------------------------------
 # Combined fetch: try OpenAQ, supplement with simulator
 # ---------------------------------------------------------------------------
 
 async def fetch_station_data() -> list[StationMeasurement]:
-    """Fetch ground station data: real (OpenAQ) + simulated (CPCB).
+    """Return simulated station readings, only when explicitly enabled.
 
-    Tries OpenAQ first for real Delhi data, then supplements with
-    simulated data to ensure all 7 stations have current readings.
+    Real station data now comes from ``src.ingestion.openaq_ingest``. The simulator is
+    a demo aid and stays off unless ``VAYU_SIMULATE_STATIONS=1`` is set.
 
     Returns:
-        Combined list of StationMeasurements.
+        Simulated StationMeasurements for all locations, or an empty list.
     """
-    # Try real data
-    real_readings = await fetch_openaq_delhi(limit=100)
-
-    # Always generate current simulated readings for completeness
+    if os.getenv("VAYU_SIMULATE_STATIONS", "0") != "1":
+        return []
     now = datetime.utcnow()
-    simulated = [
-        simulate_station_reading(loc_id, now)
-        for loc_id in DELHI_LOCATIONS
-    ]
-
-    combined = real_readings + simulated
-    logger.info(
-        "Station data: %d real (OpenAQ) + %d simulated = %d total",
-        len(real_readings), len(simulated), len(combined),
-    )
-    return combined
+    return [simulate_station_reading(loc_id, now) for loc_id in DELHI_LOCATIONS]
 
 
 # ---------------------------------------------------------------------------
@@ -555,21 +418,6 @@ async def _test():
         r = simulate_station_reading("anand_vihar", demo_dt, seed=42 + m)
         bar = "#" * int(r.pm25 / 10)
         print(f"  {months[m-1]:3s}: PM2.5 {r.pm25:6.1f} ug/m3 {bar}")
-
-    # Try OpenAQ
-    print("\n" + "=" * 60)
-    print("OPENAQ TEST - Real Delhi data")
-    print("=" * 60)
-    openaq_readings = await fetch_openaq_delhi(limit=10)
-    if openaq_readings:
-        for r in openaq_readings[:5]:
-            print(
-                f"  {r.station_id:30s} | {r.location_id:15s} | "
-                f"PM2.5 {r.pm25:6.1f} | PM10 {r.pm10:6.1f} | {r.source}"
-            )
-    else:
-        print("  [WARN] OpenAQ returned no data (will fall back to simulator)")
-    print(f"\n[OK] OpenAQ: {len(openaq_readings)} readings")
 
     return True
 

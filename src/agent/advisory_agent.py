@@ -23,6 +23,7 @@ import openai
 from dotenv import load_dotenv
 from sqlalchemy import desc, func, select, text
 
+from src.storage.sources import PRIMARY_AQI_SOURCE
 from src.ingestion.validators import DELHI_LOCATIONS, classify_aqi
 from src.storage.db import get_session
 from src.storage.models import (
@@ -58,7 +59,7 @@ def _gather_current_aqi() -> dict:
         for loc_id, info in DELHI_LOCATIONS.items():
             row = session.execute(
                 select(AQIReadingRow)
-                .where(AQIReadingRow.location_id == loc_id)
+                .where(AQIReadingRow.location_id == loc_id, AQIReadingRow.source == PRIMARY_AQI_SOURCE)
                 .order_by(desc(AQIReadingRow.timestamp))
                 .limit(1)
             ).scalar_one_or_none()
@@ -117,7 +118,7 @@ def _gather_station_data() -> dict:
         for loc_id, info in DELHI_LOCATIONS.items():
             row = session.execute(
                 select(StationMeasurementRow)
-                .where(StationMeasurementRow.location_id == loc_id)
+                .where(StationMeasurementRow.location_id == loc_id, StationMeasurementRow.source == PRIMARY_AQI_SOURCE)
                 .order_by(desc(StationMeasurementRow.timestamp))
                 .limit(1)
             ).scalar_one_or_none()

@@ -33,25 +33,28 @@ def ingest_weather() -> int:
 
 @task(name="ingest_aqi", retries=2, retry_delay_seconds=30, log_prints=True)
 def ingest_aqi() -> int:
-    """Fetch current AQI for all 7 Delhi NCR locations."""
+    """Fetch AQI: real CPCB/DPCC station data (primary) plus OpenWeather (secondary)."""
     from src.ingestion.aqi_ingest import fetch_all_current_aqi
-    from src.storage.init_db import upsert_aqi_readings
+    from src.ingestion.openaq_ingest import fetch_openaq_history
+    from src.storage.init_db import upsert_aqi_readings, upsert_station_measurements
 
-    readings = asyncio.run(fetch_all_current_aqi())
-    count = upsert_aqi_readings(readings)
-    print(f"AQI: ingested {len(readings)} readings, upserted {count}")
-    return count
+    owm = upsert_aqi_readings(asyncio.run(fetch_all_current_aqi()))
+    aqi_rows, station_rows = asyncio.run(fetch_openaq_history(days=1))
+    real = upsert_aqi_readings(aqi_rows)
+    upsert_station_measurements(station_rows)
+    print(f"AQI: {real} real station readings (primary), {owm} OpenWeather readings (secondary)")
+    return real + owm
 
 
 @task(name="ingest_stations", retries=2, retry_delay_seconds=30, log_prints=True)
 def ingest_stations() -> int:
-    """Fetch ground station data (OpenAQ + simulated CPCB)."""
+    """Ingest simulated stations (demo only, off unless VAYU_SIMULATE_STATIONS=1)."""
     from src.ingestion.station_ingest import fetch_station_data
     from src.storage.init_db import upsert_station_measurements
 
     readings = asyncio.run(fetch_station_data())
     count = upsert_station_measurements(readings)
-    print(f"Stations: ingested {len(readings)} readings, upserted {count}")
+    print(f"Simulated stations: {count} readings (disabled unless VAYU_SIMULATE_STATIONS=1)")
     return count
 
 

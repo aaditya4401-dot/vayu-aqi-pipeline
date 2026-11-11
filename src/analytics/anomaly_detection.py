@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 from sqlalchemy import select, text
 
+from src.storage.sources import PRIMARY_AQI_SOURCE
 from src.storage.db import get_session
 from src.storage.models import AnomalyLog, AQIReadingRow, StationMeasurementRow
 
@@ -323,7 +324,8 @@ def load_aqi_data() -> pd.DataFrame:
                 AQIReadingRow.aqi,
                 AQIReadingRow.pm25,
                 AQIReadingRow.pm10,
-            ).order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
+            ).where(AQIReadingRow.source == PRIMARY_AQI_SOURCE)
+            .order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
         ).all()
         return pd.DataFrame(rows, columns=["location_id", "timestamp", "aqi", "pm25", "pm10"])
     finally:
@@ -340,7 +342,8 @@ def load_station_data() -> pd.DataFrame:
                 StationMeasurementRow.timestamp,
                 StationMeasurementRow.pm25,
                 StationMeasurementRow.pm10,
-            ).order_by(StationMeasurementRow.location_id, StationMeasurementRow.timestamp)
+            ).where(StationMeasurementRow.source == PRIMARY_AQI_SOURCE)
+            .order_by(StationMeasurementRow.location_id, StationMeasurementRow.timestamp)
         ).all()
         return pd.DataFrame(rows, columns=["location_id", "timestamp", "pm25", "pm10"])
     finally:
@@ -356,9 +359,9 @@ def run_anomaly_detection() -> dict[str, int]:
     results: dict[str, int] = {}
 
     # Load data from both sources
+    # Station rows are the same real readings as the AQI rows, so use one copy.
     aqi_df = load_aqi_data()
-    station_df = load_station_data()
-    combined = pd.concat([aqi_df, station_df], ignore_index=True)
+    combined = aqi_df
 
     if combined.empty:
         logger.warning("No data available for anomaly detection")

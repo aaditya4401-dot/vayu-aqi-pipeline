@@ -73,14 +73,15 @@ def render_overview() -> None:
         (dominant, "Dominant pollutant vs NAAQS", None),
     ])
 
-    stations = data.load_latest_station_measurements()
-    if not stations.empty:
-        section("Ground stations (simulated CPCB-style)")
+    compare = data.load_source_comparison()
+    if not compare.empty:
+        section("PM2.5, last 24 h: government monitor vs OpenWeather model")
         fig = go.Figure()
-        fig.add_trace(go.Bar(x=stations["name"], y=stations["pm25"], name="PM2.5", marker_color=SERIES[0]))
-        fig.add_trace(go.Bar(x=stations["name"], y=stations["pm10"], name="PM10", marker_color=SERIES[1]))
+        fig.add_trace(go.Bar(x=compare["name"], y=compare["station_pm25"], name="CPCB/DPCC/IMD monitor", marker_color=SERIES[0]))
+        fig.add_trace(go.Bar(x=compare["name"], y=compare["model_pm25"], name="OpenWeather model", marker_color=SERIES[1]))
         style_fig(fig, height=340, barmode="group", yaxis_title="μg/m³")
         st.plotly_chart(fig, width="stretch", config={"displayModeBar": False})
+        st.caption("Readings and the AQI above come from the monitors. The model is shown only for comparison.")
 
 
 def render_trends() -> None:

@@ -4,6 +4,7 @@
 
 with source as (
     select * from {{ source('vayu_raw', 'station_measurements') }}
+    where source = '{{ var("primary_aqi_source", "openaq_cpcb") }}'
 ),
 
 stations as (

@@ -18,6 +18,7 @@ import pandas as pd
 from sqlalchemy import select, text
 from statsmodels.tsa.stattools import adfuller, grangercausalitytests
 
+from src.storage.sources import PRIMARY_AQI_SOURCE
 from src.storage.db import get_session
 from src.storage.models import (
     AQIReadingRow,
@@ -78,7 +79,8 @@ def load_weather_aqi_aligned() -> pd.DataFrame:
                 AQIReadingRow.timestamp,
                 AQIReadingRow.aqi,
                 AQIReadingRow.pm25,
-            ).order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
+            ).where(AQIReadingRow.source == PRIMARY_AQI_SOURCE)
+            .order_by(AQIReadingRow.location_id, AQIReadingRow.timestamp)
         ).all()
         aqi_df = pd.DataFrame(aqi_rows, columns=[
             "location_id", "timestamp", "aqi", "pm25",
